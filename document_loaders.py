@@ -20,10 +20,9 @@ def load_text_file():
         documents = loader.load()
 
         # Print the loaded documents
-        for doc in documents:
-            print("Document Content:")
-            print(doc)
-            print(doc.page_content)
+        print(f"Loaded {len(documents)} document(s)")
+        print(f"Content preview: {documents[0].page_content[:100]}...")
+        print(f"Metadata: {documents[0].metadata}")
     finally:
         # Clean up the temporary file
         os.remove(temp_file_path)
