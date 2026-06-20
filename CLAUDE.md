@@ -43,4 +43,7 @@ DEEPSEEK_API_KEY=your_key
 
 - Verify imports actually exist before writing them (e.g., `ChatDeepSeek` not `ChatDeepseek`)
 - Remove unused imports before committing
-- Always clean up temp files in a `finally` block
+- Always use `with tempfile.TemporaryDirectory() as tmpdir:` for Chroma vector
+  stores — pass `persist_directory=tmpdir` to `Chroma.from_documents()` so each
+  run starts fresh (no duplicate documents) and the temp dir is auto-cleaned on exit.
+  Never let Chroma write to its default persist directory.
