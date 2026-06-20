@@ -103,6 +103,41 @@ def similarity_search_with_scores():
             )
 
 
+def metadata_filtering():
+    """Search with and without metadata filtering to compare results."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vectorstore = Chroma.from_documents(
+            documents=SAMPLE_DOCS,
+            embedding=embeddings_model,
+            persist_directory=tmpdir
+        )
+
+        query = "What databases are available?"
+
+        # without metadata filtering
+        results = vectorstore.similarity_search_with_score(query, k=5)
+        print(f"Results without metadata filtering for query '{query}':")
+        for i, (doc, score) in enumerate(results):
+            similarity = 1 / (1 + score)
+            print(
+                f"Result {i+1}: {doc.page_content} "
+                f"(Similarity: {similarity:.4f}, Source: {doc.metadata['source']})"
+            )
+
+        # with metadata filtering
+        filter_criteria = {"topic": "database"}
+        filtered_results = vectorstore.similarity_search_with_score(
+            query, k=5, filter=filter_criteria
+        )
+        print(f"\nResults with metadata filtering for query '{query}':")
+        for i, (doc, score) in enumerate(filtered_results):
+            similarity = 1 / (1 + score)
+            print(
+                f"Result {i+1}: {doc.page_content} "
+                f"(Similarity: {similarity:.4f}, Source: {doc.metadata['source']})"
+            )
+
 if __name__ == "__main__":
     # index_and_search()
-    similarity_search_with_scores()
+    # similarity_search_with_scores()
+    metadata_filtering()
