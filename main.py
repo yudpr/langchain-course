@@ -20,7 +20,7 @@ def main():
 
     llm_deepseek = ChatDeepSeek(model="deepseek-v4-flash", temperature=0)
     response_deepseek = llm_deepseek.invoke("Say 'setup complete' in one word")
-    print(f"Response from ChatDeepseek: {response_deepseek}")
+    print(f"Response from ChatDeepSeek: {response_deepseek}")
 
     print("Setup complete!")
     
