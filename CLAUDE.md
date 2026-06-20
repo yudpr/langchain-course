@@ -36,6 +36,7 @@ DEEPSEEK_API_KEY=your_key
   - **What was added/changed** — new functions, files, or modifications
   - **What functions do** — what each new function demonstrates
   - **What functions use** — dependencies each function relies on (e.g., `TextLoader` from `langchain_community`, `tempfile` from stdlib)
+  - **Why certain options are chosen** — the reasoning behind key parameters like `search_type="similarity"`, `search_kwargs={"k": 2}`, `chunk_overlap=50`, etc.
   - **What they show** — what output the user should expect
 - Keep commits small and digestible — one logical change per commit.
 

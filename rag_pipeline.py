@@ -4,6 +4,9 @@ from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnablePassthrough
 from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import (
     MarkdownHeaderTextSplitter,
@@ -107,5 +110,52 @@ def compare_splitters():
         print(f"  Preview: {chunk.page_content[:120]}...\n")
 
 
+def demo_basic_rag():
+    """Full RAG pipeline: retrieve relevant chunks and generate answers."""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vector_store = build_index(tmpdir)
+        retriever = vector_store.as_retriever(
+            search_type="similarity", search_kwargs={"k": 2}
+        )
+
+        # RAG Prompt Template
+        TEMPLATE = """Answer the question based only on the following context:
+
+{context}
+
+Question: {question}
+
+Answer:
+
+Make sure to answer in a concise manner,
+and if you don't know the answer, just say 'I don't know.'"""
+        prompt = ChatPromptTemplate.from_template(TEMPLATE)
+
+        # Format retrieved docs
+        def format_docs(docs):
+            return "\n\n".join([doc.page_content for doc in docs])
+
+        # Rag chain
+        rag_chain = (
+            {"context": retriever | format_docs, "question": RunnablePassthrough()}
+            | prompt
+            | llm
+            | StrOutputParser()
+        )
+
+        # Test the RAG chain
+        questions = [
+            "What is LangChain?",
+            "Who created LangChain?",
+            "What is LangGraph used for?",
+        ]
+
+        print("Basic RAG Demo:\n")
+        for q in questions:
+            answer = rag_chain.invoke(q)
+            print(f"Q: {q}")
+            print(f"A: {answer}\n")
+
 if __name__ == "__main__":
-    compare_splitters()
+    demo_basic_rag()
