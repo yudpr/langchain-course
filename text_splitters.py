@@ -85,5 +85,31 @@ def recursive_splitter():
     print(f"\nFirst chunk preview:\n{chunks[0][:200]}...")
 
 
+def overlap_importance():
+    text = "The quick brown fox jumps over the lazy dog. " * 10  # Repeated text
+
+    # without overlap
+    no_overlap = RecursiveCharacterTextSplitter(chunk_size=50, chunk_overlap=0)
+
+    # with overlap
+    with_overlap = RecursiveCharacterTextSplitter(chunk_size=50, chunk_overlap=20)
+
+    chunks_no_overlap = no_overlap.split_text(text)
+    chunks_with_overlap = with_overlap.split_text(text)
+
+    if len(chunks_no_overlap) < 2 or len(chunks_with_overlap) < 2:
+        print("Not enough chunks to compare overlap — try a longer text or smaller chunk_size")
+        return
+
+    print("Without overlap:")
+    print(f"  Chunk 1 end: ...{chunks_no_overlap[0][-20:]}")
+    print(f"  Chunk 2 start: {chunks_no_overlap[1][:20]}...")
+
+    print("\nWith overlap:")
+    print(f"  Chunk 1 end: ...{chunks_with_overlap[0][-20:]}")
+    print(f"  Chunk 2 start: {chunks_with_overlap[1][:20]}...")
+
 if __name__ == "__main__":
     recursive_splitter()
+    print("\n" + "=" * 60 + "\n")
+    overlap_importance()
