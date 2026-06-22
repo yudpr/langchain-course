@@ -39,6 +39,17 @@ DEEPSEEK_API_KEY=your_key
   - **What they show** — what output the user should expect
 - Keep commits small and digestible — one logical change per commit.
 
+## Pitfalls
+
+- **Verify the problem shape before porting a pattern.** When you see a
+  pattern work in one place, the instinct is to apply it to the next similar
+  problem. Check two things first: (1) _what constraint_ does the pattern
+  impose — does it reject, transform, defer, or accumulate? (2) _what
+  constraint_ does the new context actually need? A rejection gate that
+  makes sense for a single request (no side effects if denied) may silently
+  degrade results in a batch pipeline (where the right lever is splitting,
+  not skipping). The name looks the same — the failure mode isn't.
+
 ## Code style
 
 - Verify imports actually exist before writing them (e.g., `ChatDeepSeek` not `ChatDeepseek`)
