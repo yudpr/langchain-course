@@ -23,6 +23,22 @@ def _estimate_tokens(text: str) -> int:
 # upfront from chunk size × corpus size.  The gate pattern only makes
 # sense in the query phase, where each request is unpredictable and
 # rejecting one has no side effects.
+#
+# Production scoping — per-user, per-endpoint (e.g., gpt-40, gpt-4o-mini, 
+# deepseek-v4-flash endpoints.) budgets:
+# ---------------------------------------------------
+# TokenBudget in this file is a global, single-tenant budget.  In 
+# production you almost always want budgets keyed by (user_id, endpoint) 
+# because:
+#
+# • Different users have different quotas (free vs pro vs enterprise).
+# • Different endpoints have wildly different costs — a gpt-4o call can
+#   be 10–20× more expensive than gpt-4o-mini.  A single global cap lets
+#   a cheap endpoint burn the same quota as an expensive one.
+# • Without per-user tracking, one abusive or buggy client exhausts the
+#   shared budget and every other user is denied service.
+# • Rate limits from the LLM provider are also per-endpoint, so the
+#   budget layer should mirror that dimensionality.
 
 
 class TokenBudget:
