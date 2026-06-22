@@ -31,7 +31,7 @@ def demo_basic_tracing() -> None:
 
 
 @traceable(name="named_runs_demo", tags=["production", "summarization"])
-def demo_named_runs():
+def demo_named_runs() -> None:
     """Name your runs for easier identification."""
 
     llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
@@ -50,6 +50,28 @@ def demo_named_runs():
     print("Run tagged with 'production', 'summarization'")
 
 
+@traceable(name="trace_with_metadata_demo", tags=["metadata", "filtering"])
+def demo_trace_with_metadata(user_id: str, request_type: str) -> str:
+    """Add metadata to traces for filtering."""
+
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+    print("\nTrace with Metadata Demo:\n")
+
+    # Function parameters (user_id, request_type) are automatically
+    # captured as trace metadata and filterable in LangSmith
+    result = llm.invoke(f"Hello from user {user_id}")
+
+    print(f"User: {user_id}")
+    print(f"Request type: {request_type}")
+    print(f"Result: {result.content}")
+
+    return result.content
+
+
 if __name__ == "__main__":
     demo_basic_tracing()
+    print("\n" + "=" * 70)
     demo_named_runs()
+    print("\n" + "=" * 70)
+    demo_trace_with_metadata(user_id="user_123", request_type="chat")
