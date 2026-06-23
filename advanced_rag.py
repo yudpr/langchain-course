@@ -2,10 +2,15 @@ import tempfile
 
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
-from langchain_classic.retrievers import ParentDocumentRetriever
+from langchain_classic.retrievers import (
+    ContextualCompressionRetriever,
+    ParentDocumentRetriever,
+)
+from langchain_classic.retrievers.document_compressors import LLMChainExtractor
 from langchain_core.documents import Document
+from langchain_core.prompts import PromptTemplate
 from langchain_core.stores import InMemoryStore
-from langchain_openai import OpenAIEmbeddings
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 load_dotenv()
@@ -109,5 +114,141 @@ LangSmith provides observability for LangChain/LangGraph applications, offering 
             print("No parent documents retrieved.")
 
 
+# Sample knowledge base for demos
+TECH_DOCS = [
+    Document(
+        page_content="Python is a high-level programming language known for its simplicity and readability. It supports multiple programming paradigms including procedural, object-oriented, and functional programming. Python is widely used in web development, data science, artificial intelligence, and automation.",
+        metadata={
+            "topic": "programming",
+            "language": "python",
+            "difficulty": "beginner",
+        },
+    ),
+    Document(
+        page_content="JavaScript is the language of the web. It runs in browsers and on servers with Node.js. Modern frameworks like React, Vue, and Angular make building interactive web applications efficient. JavaScript supports asynchronous programming with Promises and async/await.",
+        metadata={
+            "topic": "programming",
+            "language": "javascript",
+            "difficulty": "intermediate",
+        },
+    ),
+    Document(
+        page_content="Machine learning is a subset of AI that enables systems to learn from data. Supervised learning uses labeled data, while unsupervised learning finds patterns in unlabeled data. Popular ML frameworks include TensorFlow, PyTorch, and scikit-learn.",
+        metadata={
+            "topic": "ai",
+            "subtopic": "machine_learning",
+            "difficulty": "advanced",
+        },
+    ),
+    Document(
+        page_content="LangChain is a framework for building LLM applications. It provides tools for prompts, chains, agents, and memory. LangChain supports multiple LLM providers including OpenAI, Anthropic, and local models.",
+        metadata={
+            "topic": "ai",
+            "subtopic": "llm_frameworks",
+            "difficulty": "intermediate",
+        },
+    ),
+    Document(
+        page_content="LangGraph is a library for building stateful, multi-actor applications with LLMs. Key features include state management, cycles and loops, human-in-the-loop workflows, and persistence. LangGraph extends LangChain for complex agent architectures.",
+        metadata={
+            "topic": "ai",
+            "subtopic": "llm_frameworks",
+            "difficulty": "advanced",
+        },
+    ),
+    Document(
+        page_content="Docker is a platform for containerizing applications. Containers package code and dependencies together for consistent deployment. Docker Compose orchestrates multi-container applications. Kubernetes scales Docker containers in production.",
+        metadata={
+            "topic": "devops",
+            "subtopic": "containers",
+            "difficulty": "intermediate",
+        },
+    ),
+    Document(
+        page_content="PostgreSQL is an advanced open-source relational database. It supports JSON data types, full-text search, and extensions like pgvector for vector similarity search. PostgreSQL is ACID compliant and highly extensible.",
+        metadata={
+            "topic": "database",
+            "type": "relational",
+            "difficulty": "intermediate",
+        },
+    ),
+    Document(
+        page_content="Vector databases like Pinecone, Chroma, and Qdrant are optimized for storing and searching embeddings. They enable semantic similarity search for RAG applications. Most support metadata filtering and hybrid search combining keywords with vectors.",
+        metadata={"topic": "database", "type": "vector", "difficulty": "intermediate"},
+    ),
+]
+
+
+def create_base_vectorstore() -> Chroma:
+    """Create a Chroma vectorstore pre-loaded with TECH_DOCS."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        return Chroma.from_documents(
+            documents=TECH_DOCS,
+            embedding=OpenAIEmbeddings(model="text-embedding-3-small"),
+            persist_directory=tmpdir,
+        )
+
+
+def demo_contextual_compression() -> None:
+    """Contextual Compression extracts only relevant parts of retrieved docs."""
+
+    print("=" * 60)
+    print("  CONTEXTUAL COMPRESSION RETRIEVER")
+    print("  Extracts only query-relevant content from documents")
+    print("=" * 60)
+
+    vectorstore = create_base_vectorstore()
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+    query = "What frameworks exist for building LLM applications?"
+
+    print(f"\nQuery: {query}")
+
+    # Without compression — returns full document chunks
+    base_docs = vectorstore.as_retriever(search_kwargs={"k": 2}).invoke(query)
+    print("\n--- WITHOUT Compression (full chunks) ---")
+    for doc in base_docs:
+        print(f"  Length: {len(doc.page_content)} chars")
+        print(f"  Content: {doc.page_content[:150]}...\n")
+
+    # --- Default compression ---
+    # Built-in prompt: "extract any part of the context AS IS relevant
+    # to answer the question. DO NOT edit the extracted parts."
+    compressor = LLMChainExtractor.from_llm(llm)
+    compression_retriever = ContextualCompressionRetriever(
+        base_compressor=compressor,
+        base_retriever=vectorstore.as_retriever(search_kwargs={"k": 4}),
+    )
+    compressed_docs = compression_retriever.invoke(query)
+    print("--- WITH Compression (default prompt) ---")
+    for doc in compressed_docs:
+        print(f"  Length: {len(doc.page_content)} chars")
+        print(f"  Content: {doc.page_content}\n")
+
+    # --- Custom compression ---
+    # Override the prompt to be more aggressive: return only the single
+    # most relevant sentence, not all relevant parts
+    custom_prompt = PromptTemplate.from_template(
+        """Given the question and context, return ONLY the one sentence
+from the context that best answers the question. Return just the
+sentence with no additional text.
+
+Question: {question}
+Context: {context}
+Best sentence:"""
+    )
+    custom_compressor = LLMChainExtractor.from_llm(llm, prompt=custom_prompt)
+    custom_retriever = ContextualCompressionRetriever(
+        base_compressor=custom_compressor,
+        base_retriever=vectorstore.as_retriever(search_kwargs={"k": 4}),
+    )
+    custom_docs = custom_retriever.invoke(query)
+    print("--- WITH Compression (custom prompt: one sentence only) ---")
+    for doc in custom_docs:
+        print(f"  Length: {len(doc.page_content)} chars")
+        print(f"  Content: {doc.page_content}\n")
+
+
 if __name__ == "__main__":
     demo_parent_document_retriever()
+    demo_contextual_compression()
