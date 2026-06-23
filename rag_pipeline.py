@@ -157,5 +157,54 @@ and if you don't know the answer, just say 'I don't know.'"""
             print(f"Q: {q}")
             print(f"A: {answer}\n")
 
+
+def demo_rag_with_sources() -> None:
+    """RAG pipeline that includes source attribution in the answer."""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vectorstore = build_index(tmpdir)
+        retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+
+        prompt = ChatPromptTemplate.from_template(
+            """Answer the question based on the context below.
+Include which sources you used in your answer.
+
+Context:
+{context}
+
+Question: {question}
+
+Answer (include sources):"""
+        )
+
+        def format_docs_with_sources(docs: list) -> str:
+            formatted = []
+            for i, doc in enumerate(docs):
+                source = doc.metadata.get("source", "unknown")
+                formatted.append(f"[{i + 1}] {source}:\n{doc.page_content}")
+            return "\n\n".join(formatted)
+
+        rag_chain = (
+            {
+                "context": retriever | format_docs_with_sources,
+                "question": RunnablePassthrough(),
+            }
+            | prompt
+            | llm
+            | StrOutputParser()
+        )
+
+        print("=" * 60)
+        print("  RAG WITH SOURCES")
+        print("=" * 60)
+
+        answer = rag_chain.invoke(
+            "What are the core components of LangChain?"
+        )
+        print("\nQ: What are the core components of LangChain?\n")
+        print(f"A: {answer}")
+
+
 if __name__ == "__main__":
     demo_basic_rag()
+    demo_rag_with_sources()
