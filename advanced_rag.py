@@ -269,7 +269,23 @@ def create_base_vectorstore() -> Chroma:
 
 
 def demo_contextual_compression() -> None:
-    """Contextual Compression extracts only relevant parts of retrieved docs."""
+    """Contextual Compression: LLM strips irrelevant content from retrieved chunks.
+
+    Compression runs at query time only (not at indexing). The LLM is called
+    once per retrieved chunk to extract relevant sentences before they reach
+    the answer generator — trading extra LLM calls upfront for a smaller,
+    less noisy final prompt.
+
+    Worth it when:
+    - Chunks are large and contain mixed/irrelevant content
+    - You need high precision (focused retrieval)
+    - The token savings on the answer LLM outweigh the compression cost
+
+    In this file: INFO_BURIED makes compression visibly useful (the LLM
+    strips company history fluff, keeping only framework facts), while
+    TECH_DOCS would show no benefit — chunks are already focused so the
+    compressor returns them nearly unchanged.
+    """
 
     print("=" * 60)
     print("  CONTEXTUAL COMPRESSION RETRIEVER")
