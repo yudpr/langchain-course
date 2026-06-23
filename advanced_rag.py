@@ -1,9 +1,11 @@
+import logging
 import tempfile
 
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
 from langchain_classic.retrievers import (
     ContextualCompressionRetriever,
+    MultiQueryRetriever,
     ParentDocumentRetriever,
 )
 from langchain_classic.retrievers.document_compressors import LLMChainExtractor
@@ -14,7 +16,6 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 load_dotenv()
-
 
 def demo_parent_document_retriever() -> None:
     """Parent Document Retriever: small chunks for search, large for context."""
@@ -343,7 +344,52 @@ Best sentence:"""
         print(f"  Length: {len(doc.page_content)} chars")
         print(f"  Content: {doc.page_content}\n")
 
+# Enable logging to see multi-query generation
+logging.basicConfig(level=logging.INFO, format="%(name)s - %(message)s")
+logging.getLogger("langchain.retrievers.multi_query").setLevel(logging.INFO)
+
+def demo_multi_query_retriever() -> None:
+    """Multi-Query Retriever generates multiple query perspectives.
+
+    The LLM rewrites the query 3 different ways, retrieves documents
+    for each variation, and de-duplicates the union — improving recall
+    when the original query doesn't match the indexed vocabulary.
+    """
+
+    print("=" * 60)
+    print("  MULTI-QUERY RETRIEVER")
+    print("  Generates multiple perspectives on your question")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        vectorstore = Chroma.from_documents(
+            documents=TECH_DOCS,
+            embedding=OpenAIEmbeddings(model="text-embedding-3-small"),
+            persist_directory=tmpdir,
+        )
+        llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+
+        # Create multi-query retriever
+        retriever = MultiQueryRetriever.from_llm(
+            retriever=vectorstore.as_retriever(search_kwargs={"k": 2}), llm=llm
+        )
+
+        query = "What tools can I use to build AI applications?"
+
+        print(f"\n  Original Query: {query}")
+        print("  The retriever will generate multiple query variations...\n")
+
+        # Retrieve documents
+        docs = retriever.invoke(query)
+
+        print(f"  Retrieved {len(docs)} unique documents:")
+        for i, doc in enumerate(docs):
+            topic = doc.metadata.get("topic", "N/A")
+            content = doc.page_content[:100]
+            print(f"\n  {i+1}. [{topic}] {content}...")
+
 
 if __name__ == "__main__":
-    demo_parent_document_retriever()
-    demo_contextual_compression()
+    # demo_parent_document_retriever()
+    # demo_contextual_compression()
+    demo_multi_query_retriever()
