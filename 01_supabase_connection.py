@@ -51,6 +51,7 @@ def verify_connection(vectorstore):
 
         # Clean up
         vectorstore.delete(ids)
+        vectorstore.delete_collection()
         print("✅ Cleanup complete")
 
         return True
