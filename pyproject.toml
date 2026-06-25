@@ -18,8 +18,10 @@ dependencies = [
     "langchain-text-splitters>=1.1.2",
     "langgraph>=1.2.6",
     "langsmith>=0.8.18",
+    "pillow>=12.2.0",
     "psycopg2-binary>=2.9.12",
     "pypdf>=6.13.3",
+    "pytesseract>=0.3.13",
     "python-dotenv>=1.2.2",
     "rank-bm25>=0.2.2",
 ]
