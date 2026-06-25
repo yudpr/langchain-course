@@ -1,6 +1,9 @@
-from langchain_openai.embeddings import OpenAIEmbeddings
-from dotenv import load_dotenv
+import tempfile
+import time
+
 import numpy as np
+from dotenv import load_dotenv
+from langchain_openai.embeddings import OpenAIEmbeddings
 
 load_dotenv()
 
@@ -66,9 +69,65 @@ def similarity_search():
         print(f"  {score:.4f}: {doc}")
 
 
+
+# Caching ---
+def embedding_caching():
+    """Demonstrate CacheBackedEmbeddings — caches text→vector mappings locally.
+
+    When to use:
+        - Re-indexing large doc sets during development (avoids re-embedding
+          unchanged documents on every run, saving API cost)
+        - Document deduplication — same content under multiple IDs
+        - Iterating on chunking strategy without re-embedding everything
+
+    When NOT to use:
+        - RAG query-time pipelines — queries are new text every time, the
+          cache never hits. Vector DBs (pgvector, Chroma) are the source
+          of truth for stored embeddings, not a local cache.
+
+    Think of this as an API-cost optimization for repetitive embedding work,
+    not as a substitute for storing vectors in a database.
+    """
+    from langchain_classic.embeddings.cache import CacheBackedEmbeddings
+
+    from langchain_classic.storage import LocalFileStore
+
+    with tempfile.TemporaryDirectory() as tempdir:
+        store = LocalFileStore(root_path=tempdir)
+
+        cached_embeddings = CacheBackedEmbeddings.from_bytes_store(
+            underlying_embeddings=embeddings_model,
+            document_embedding_cache=store,
+            namespace="exercise",
+        )
+
+        text = "What is Reinforcement Learning?"
+
+        # First call - hits API
+        print("First call (API):")
+        t0 = time.perf_counter()
+        vectors1 = cached_embeddings.embed_documents([text])
+        api_time = time.perf_counter() - t0
+        print(f"  Embedded {len(vectors1)} documents in {api_time*1000:.1f}ms")
+
+        # Second call - from cache
+        print("\nSecond call (Cache):")
+        t0 = time.perf_counter()
+        vectors2 = cached_embeddings.embed_documents([text])
+        cache_time = time.perf_counter() - t0
+        print(f"  Embedded {len(vectors2)} documents in {cache_time*1000:.1f}ms")
+
+        # Verify same results + show speedup
+        print(f"\nSame vectors: {np.allclose(vectors1[0], vectors2[0])}")
+        if cache_time > 0:
+            print(f"Cache speedup: {api_time / cache_time:.1f}x faster")
+
+
+
 if __name__ == "__main__":
-    basic_embeddings()
-    print("\n" + "=" * 60 + "\n")
-    batch_embeddings()
-    print("\n" + "=" * 60 + "\n")
-    similarity_search()
+    # basic_embeddings()
+    # print("\n" + "=" * 60 + "\n")
+    # batch_embeddings()
+    # print("\n" + "=" * 60 + "\n")
+    # similarity_search()
+    embedding_caching()
