@@ -1,4 +1,5 @@
 import hashlib
+import json
 import time
 from typing import Optional, Tuple
 
@@ -231,6 +232,194 @@ def demo_caching():
     print(f"\nStats: {llm.get_stats()}")
 
 
+# ---------------------------------------------------------------------------
+# Tier 2: topic-based caching (classify → cache by topic + question_type)
+# ---------------------------------------------------------------------------
+#
+# Exact-match caching (Tier 1 above) only helps when the user repeats the
+# same question verbatim.  Topic-based caching groups queries that ask the
+# same kind of thing about the same subject, even when worded differently:
+# "What is Python?" and "Tell me about the Python language" both extract
+# topic=Python + type=definition, so the second query hits the cache.
+#
+# The LLM discovers topics on its own — no hardcoded menu.  "What is
+# pizza?" works the same as "What is Python?" without any code change.
+# This is safer than embedding-based semantic similarity because the
+# classifier explicitly names what the query is about, so there's no
+# floating threshold to tune and no risk of confusing "Python" the
+# language with "Monty Python" the comedy group.
+#
+# question_type is a small fixed enum for caching structure; topic is
+# open-ended and adapts to any domain.
+
+CLASSIFY_PROMPT = """Extract the topic and question type from this query.
+
+Return ONLY a JSON object. No explanation, no markdown.
+
+question_type must be one of:
+  definition  — "What is X?", "Tell me about Y", "Explain Z"
+  how_to      — "How do I X?", "Steps to build Y"
+  example     — "Show me X code", "Give me an example of Y"
+  comparison  — "X vs Y", "How does X compare to Z"
+
+topic: a short label for what the query is about (1-5 words).
+Be consistent — use the same topic label for queries about the same
+subject even when phrased differently.
+
+Example:
+Query: "Tell me about the Python programming language"
+{{"topic": "Python", "question_type": "definition"}}
+
+Query: "How do I make sourdough bread?"
+{{"topic": "sourdough bread", "question_type": "how_to"}}
+
+Query: {query}"""
+
+
+def _classify(llm: ChatOpenAI, query: str) -> dict:
+    """Classify *query* into {topic, question_type} via a cheap LLM call."""
+    # Use replace() instead of str.format() — str.format() crashes if the
+    # query itself contains curly braces (e.g. "Compare dict{} vs set{}").
+    prompt = CLASSIFY_PROMPT.replace("{query}", query)
+    response = llm.invoke(prompt)
+    raw = response.content.strip()
+    # LLMs sometimes wrap JSON in markdown code fences — strip them
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[-1]  # drop opening ```json line
+        raw = raw.rsplit("```", 1)[0]  # drop closing ``` line
+    return json.loads(raw)
+
+
+def _cache_key(topic: str, question_type: str) -> str:
+    """Build a deterministic cache key from topic + question_type."""
+    normalized_topic = topic.lower().strip()
+    return f"{normalized_topic}:{question_type}"
+
+
+class TopicCache:
+    """Cache LLM responses keyed by (topic, question_type).
+
+    Two queries about the same topic asking the same kind of question
+    share a cache entry — regardless of wording.  The classification
+    step costs one small LLM call, but saves a full generation call
+    on cache hits.
+    """
+
+    def __init__(self):
+        self._store: dict[str, dict] = {}
+
+    def get(self, topic: str, question_type: str) -> Optional[str]:
+        """Return cached response for this topic + question_type, or None."""
+        key = _cache_key(topic, question_type)
+        entry = self._store.get(key)
+        return entry["response"] if entry else None
+
+    def set(self, topic: str, question_type: str, response: str) -> None:
+        """Cache a response under its topic + question_type key."""
+        key = _cache_key(topic, question_type)
+        self._store[key] = {
+            "topic": topic,
+            "question_type": question_type,
+            "response": response,
+        }
+
+    def stats(self) -> dict:
+        return {"cached_topics": len(self._store)}
+
+
+class TopicCachedLLM:
+    """LLM wrapper with topic-based caching (Tier 2).
+
+    Adds a classification step before every call: cheap classifier LLM
+    → topic + question_type → cache lookup → (hit: return cached |
+    miss: call main LLM and cache).
+    """
+
+    def __init__(self):
+        # A single model instance handles both classification and generation.
+        # In production you might use gpt-4o-mini for the classifier and a
+        # stronger model (gpt-4o) for generation — same pattern, two clients.
+        self.classifier = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+        self.cache = TopicCache()
+        self.hits = 0
+        self.misses = 0
+
+    @traceable(name="topic_cached_invoke")
+    def invoke(self, query: str) -> Tuple[str, bool, str, str, float]:
+        """Invoke with topic-based caching.
+
+        Returns:
+            (response, from_cache, topic, question_type, elapsed_seconds)
+        """
+        t0 = time.perf_counter()
+
+        # Step 1: classify (always — the cost of entry)
+        classification = _classify(self.classifier, query)
+        topic = classification["topic"]
+        question_type = classification["question_type"]
+
+        # Step 2: check cache
+        cached = self.cache.get(topic, question_type)
+        if cached:
+            self.hits += 1
+            return cached, True, topic, question_type, time.perf_counter() - t0
+
+        # Step 3: generate and cache
+        self.misses += 1
+        response = self.llm.invoke(query)
+        result = response.content
+        self.cache.set(topic, question_type, result)
+
+        return result, False, topic, question_type, time.perf_counter() - t0
+
+    def get_stats(self) -> dict:
+        total = self.hits + self.misses
+        hit_rate = self.hits / total if total > 0 else 0
+        return {
+            **self.cache.stats(),
+            "hits": self.hits,
+            "misses": self.misses,
+            "hit_rate": f"{hit_rate:.1%}",
+        }
+
+
+def demo_topic_caching():
+    """Demonstrate topic-based response caching (open-ended topics).
+
+    Queries 1 and 3 are worded differently but extract to the same
+    topic + question_type (Python, definition) — cache hit.  Query 4
+    is a different question_type (example) so it misses.  Query 5
+    shows the classifier adapting to a completely new domain (food)
+    without any code change.
+    """
+
+    llm = TopicCachedLLM()
+
+    queries = [
+        "What is Python?",
+        "What is JavaScript?",
+        "Tell me about the Python programming language",  # same topic+type as #1
+        "Show me a Python code example",                  # same topic, different type
+        "What is pizza?",                                 # new domain — still works
+    ]
+
+    print("\n" + "=" * 60)
+    print("Topic Caching Demo")
+    print("=" * 60 + "\n")
+
+    for query in queries:
+        result, from_cache, topic, qtype, elapsed = llm.invoke(query)
+        source = "CACHE" if from_cache else "LLM  "
+        key = _cache_key(topic, qtype)
+        print(f"[{source}] {elapsed*1000:6.1f}ms | {key:40s} | {query[:50]}")
+        if from_cache:
+            print(f"        → {result[:60]}...")
+
+    print(f"\nStats: {llm.get_stats()}")
+
+
 if __name__ == "__main__":
     # demo_token_budgeting()
-    demo_caching()
+    # demo_caching()
+    demo_topic_caching()
