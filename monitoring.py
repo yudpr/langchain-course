@@ -1,13 +1,22 @@
 import json
 import logging
+import os
 import time
 from datetime import datetime, timezone
 
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
-from langsmith import traceable
 
 load_dotenv()
+
+# Enable LangSmith tracing for this file only (overrides LANGSMITH_TRACING=false
+# in .env without affecting other scripts).  Must be set before the langsmith
+# import because LangSmith reads the env var at import time.
+os.environ["LANGSMITH_TRACING"] = "true"
+
+# These imports must come after load_dotenv() + os.environ override
+# above, because LangSmith reads LANGSMITH_TRACING at import time.
+from langchain_openai import ChatOpenAI  # noqa: E402
+from langsmith import traceable  # noqa: E402
 
 # === Structured Logging ===
 
@@ -54,25 +63,24 @@ def setup_logging():
 
 
 class MonitoredLLM:
-    """LLM wrapper that logs every call as structured JSON.
+    """LLM wrapper with structured logging + aggregate metrics.
 
-    Each invocation emits a log line with:
-      - query (truncated)
-      - response (truncated)
-      - latency_ms
-      - success / error status
+    Each invocation:
+      1. Logs a JSON line with query, response, latency, tokens, status
+      2. Updates the MetricsCollector for dashboard summaries
 
     This is the monitoring layer from the production requirements
-    diagram — it wraps everything above (LLM calls) with observability.
+    diagram — it wraps LLM calls with full observability.
     """
 
     def __init__(self):
         self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
         self.logger = setup_logging()
+        self.metrics = MetricsCollector()
 
     @traceable(name="monitored_invoke")
     def invoke(self, query: str) -> str:
-        """Invoke the LLM with structured logging around the call."""
+        """Invoke the LLM with logging + metrics."""
         t0 = time.perf_counter()
         status = "success"
 
@@ -84,20 +92,31 @@ class MonitoredLLM:
             status = "error"
 
         elapsed_ms = (time.perf_counter() - t0) * 1000
+        input_tokens = int(len(query.split()) * 1.3)
+        output_tokens = int(len(result.split()) * 1.3) if status == "success" else 0
 
+        # Log
         log_fn = self.logger.error if status == "error" else self.logger.info
         log_fn(
             "LLM call completed",
             extra={
                 "extra_data": {
                     "query": query[:80],
-                    "query_length": len(query),
                     "response": result[:80],
-                    "response_length": len(result),
                     "latency_ms": round(elapsed_ms, 1),
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
                     "status": status,
                 }
             },
+        )
+
+        # Metrics
+        self.metrics.record_request(
+            latency_ms=elapsed_ms,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            error=(status == "error"),
         )
 
         if status == "error":
@@ -159,9 +178,101 @@ def demo_error_logging():
         llm.invoke("Hello again")
     except Exception as exc:
         print(f"  → Raised: {type(exc).__name__}\n")
-        
+
+
+# === Metrics Collection ===
+#
+# Structured logging (above) gives you per-request visibility.
+# Metrics give you the aggregate picture: averages, rates, totals.
+# Together they form the monitoring layer — logs for debugging
+# individual calls, metrics for dashboards and alerting.
+
+
+class MetricsCollector:
+    """Collect and aggregate metrics across multiple LLM calls.
+
+    Similar to what you'd export to Prometheus, Datadog metrics,
+    or CloudWatch custom metrics — counters and gauges that feed
+    dashboards and alerts.
+    """
+
+    def __init__(self):
+        self.metrics = {
+            "requests_total": 0,
+            "errors_total": 0,
+            "latency_sum": 0.0,
+            "latency_count": 0,
+            "tokens_input": 0,
+            "tokens_output": 0,
+        }
+
+    def record_request(
+        self,
+        latency_ms: float,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        error: bool = False,
+    ):
+        self.metrics["requests_total"] += 1
+        self.metrics["latency_sum"] += latency_ms
+        self.metrics["latency_count"] += 1
+        self.metrics["tokens_input"] += input_tokens
+        self.metrics["tokens_output"] += output_tokens
+
+        if error:
+            self.metrics["errors_total"] += 1
+
+    def get_summary(self) -> dict:
+        m = self.metrics
+        avg_latency = m["latency_sum"] / m["latency_count"] if m["latency_count"] > 0 else 0
+        error_rate = m["errors_total"] / m["requests_total"] if m["requests_total"] > 0 else 0
+
+        return {
+            "total_requests": m["requests_total"],
+            "total_errors": m["errors_total"],
+            "error_rate": f"{error_rate:.2%}",
+            "avg_latency_ms": round(avg_latency, 2),
+            "total_input_tokens": m["tokens_input"],
+            "total_output_tokens": m["tokens_output"],
+        }
+
+
+def demo_metrics():
+    """Demonstrate aggregate metrics across multiple LLM calls.
+
+    After 3 queries, prints a summary dashboard: total requests,
+    error rate, average latency, and token counts.
+
+    Uses the same MonitoredLLM as the other demos — logging and
+    metrics are unified in one class.
+    """
+
+    print("=" * 60)
+    print("Monitoring Demo — Aggregate Metrics")
+    print("=" * 60)
+    print("(3 LLM calls, then a metrics summary)\n")
+
+    llm = MonitoredLLM()
+
+    queries = [
+        "What is Python?",
+        "Explain machine learning in one sentence.",
+        "What is 2 + 2?",
+    ]
+
+    for query in queries:
+        result = llm.invoke(query)
+        print(f"  → {result[:60]}...\n")
+
+    print("Metrics Summary:")
+    summary = llm.metrics.get_summary()
+    for key, value in summary.items():
+        print(f"  {key}: {value}")
+
 
 if __name__ == "__main__":
     demo_monitoring()
     print("\n")
     demo_error_logging()
+    print("\n")
+    demo_metrics()
