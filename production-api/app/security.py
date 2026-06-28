@@ -163,3 +163,55 @@ class OutputValidator:
                 break
 
         return output, warnings
+
+
+# ---------------------------------------------------------------------------
+# Unified Security Pipeline (wires features #2 + #3 together)
+# ---------------------------------------------------------------------------
+
+
+class SecurityPipeline:
+    """Full security pipeline — the single class the API route wires in.
+
+    Usage in a FastAPI route::
+
+        security = SecurityPipeline()
+        allowed, clean_text, notes = security.check_input(request.message)
+        if not allowed:
+            raise HTTPException(400, detail=notes[0])
+        llm_response = agent.run(clean_text)
+        final_output, warnings = security.check_output(llm_response)
+    """
+
+    def __init__(self) -> None:
+        self.sanitizer = InputSanitizer()
+        self.pii_detector = PIIDetector()
+        self.output_validator = OutputValidator()
+
+    def check_input(self, text: str) -> tuple[bool, str, list[str]]:
+        """Process user input through all security checks.
+
+        Returns (is_allowed, cleaned_text, security_notes).
+        """
+        notes: list[str] = []
+
+        # Step 1: Injection check + delimiter cleaning
+        result = self.sanitizer.process(text)
+        if not result.is_safe:
+            return False, "", [result.reason]
+
+        cleaned = result.cleaned_text
+
+        # Step 2: Mask PII before it reaches the LLM
+        cleaned, pii_notes = self.pii_detector.mask(cleaned)
+        notes.extend(pii_notes)
+
+        return True, cleaned, notes
+
+    def check_output(self, text: str) -> tuple[str, list[str]]:
+        """Validate LLM output before returning to client.
+
+        Returns (cleaned_output, warnings).
+        """
+        return self.output_validator.validate(text)
+    
