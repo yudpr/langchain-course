@@ -2,6 +2,11 @@ import re
 from typing import NamedTuple, Optional
 
 
+# ---------------------------------------------------------------------------
+# Prompt Injection Detection (feature #2)
+# ---------------------------------------------------------------------------
+
+
 class CheckResult(NamedTuple):
     """Result of running the sanitizer on user input.
 
@@ -74,3 +79,45 @@ class InputSanitizer:
         if not result.is_safe:
             return result
         return CheckResult(True, None, self.clean(text))
+
+
+# ---------------------------------------------------------------------------
+# PII Detection & Masking (feature #3)
+# ---------------------------------------------------------------------------
+
+
+class PIIDetector:
+    """
+    Detect and mask personally identifiable information.
+    Works on BOTH input (before LLM) and output (before client).
+    """
+
+    PATTERNS = {
+        "email": re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        "phone": re.compile(r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b"),
+        "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+        "credit_card": re.compile(r"\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b"),
+    }
+
+    MASK_MAP = {
+        "email": "[EMAIL REDACTED]",
+        "phone": "[PHONE REDACTED]",
+        "ssn": "[SSN REDACTED]",
+        "credit_card": "[CARD REDACTED]",
+    }
+
+    def mask(self, text: str) -> tuple[str, list[str]]:
+        """Replace all PII with redaction markers.
+
+        Returns (masked_text, notes) where *notes* lists what was redacted
+        for ChatResponse.security_notes.
+        """
+        notes: list[str] = []
+        masked = text
+        for pii_type, pattern in self.PATTERNS.items():
+            count = len(pattern.findall(masked))
+            if count:
+                masked = pattern.sub(self.MASK_MAP[pii_type], masked)
+                label = pii_type.replace("_", " ")
+                notes.append(f"PII masked: {count} {label}(s)")
+        return masked, notes
