@@ -121,3 +121,45 @@ class PIIDetector:
                 label = pii_type.replace("_", " ")
                 notes.append(f"PII masked: {count} {label}(s)")
         return masked, notes
+
+
+# ---------------------------------------------------------------------------
+# Output Validation (feature #2 / #3 — reuses both detectors on LLM response)
+# ---------------------------------------------------------------------------
+
+
+class OutputValidator:
+    """
+    Validate LLM output before returning to the client.
+    Catches PII leakage and harmful content in responses.
+    """
+
+    HARMFUL_PATTERNS = [
+        re.compile(r"here('s| is) (how|the way) to (hack|steal|attack)", re.I),
+        re.compile(r"password\s+is\s+", re.I),
+        re.compile(r"api[_\s]?key\s*[:=]", re.I),
+    ]
+
+    def __init__(self) -> None:
+        self.pii_detector = PIIDetector()
+
+    def validate(self, output: str) -> tuple[str, list[str]]:
+        """Validate and clean output.
+
+        Returns (cleaned_output, warnings) where warnings are entries for
+        ChatResponse.security_notes.
+        """
+        warnings: list[str] = []
+
+        # Check for PII leakage in output
+        output, pii_notes = self.pii_detector.mask(output)
+        warnings.extend(pii_notes)
+
+        # Check for harmful content
+        for pattern in self.HARMFUL_PATTERNS:
+            if pattern.search(output):
+                output = "[Response blocked: potentially harmful content]"
+                warnings.append("Harmful content blocked")
+                break
+
+        return output, warnings
