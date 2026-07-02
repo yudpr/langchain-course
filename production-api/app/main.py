@@ -174,7 +174,27 @@ async def chat(request: Request, body: ChatRequest):
                 processing_time_ms=cache_latency,
             )
 
-        # ---- Step 3: Invoke LangGraph Agent ----
+        # ---- Step 3: Token Budget Check ----
+        estimated_tokens = int(len(cleaned_message.split()) * 1.3)
+        settings = get_settings()
+        if estimated_tokens > settings.max_tokens_per_request:
+            logger.warning("Token budget exceeded", extra={"extra_data": {
+                "thread_id": body.thread_id,
+                "request_id": request_id,
+                "estimated_tokens": estimated_tokens,
+                "max_tokens": settings.max_tokens_per_request,
+            }})
+            metrics.record_request(
+                latency_ms=round((time.time() - timer.start) * 1000, 2),
+                error=True,
+            )
+            raise HTTPException(
+                status_code=413,
+                detail=f"Request too large. Estimated {estimated_tokens} tokens "
+                       f"exceeds limit of {settings.max_tokens_per_request}.",
+            )
+
+        # ---- Step 4: Agent Invocation ----
         try:
             result = agent.invoke(cleaned_message)
         except Exception as e:
@@ -193,11 +213,11 @@ async def chat(request: Request, body: ChatRequest):
         response_text = result["response"]
         model_used = result["model_used"]
 
-        # ---- Step 4: Output Validation ----
+        # ---- Step 5: Output Validation ----
         validated_response, output_warnings = security.check_output(response_text)
         security_notes.extend(output_warnings)
 
-        # ---- Step 5: Cache Store ----
+        # ---- Step 6: Cache Store ----
         cache.set(cleaned_message, validated_response)
 
     # ---- Step 6: Log & Record Metrics ----

@@ -105,6 +105,27 @@ class TestChatEndpoint:
             assert data["cached"] is True
             assert data["model_used"] == "cache"
 
+    @patch("app.main.get_settings")
+    def test_token_budget_exceeded(self, mock_settings):
+        settings = Mock()
+        settings.max_tokens_per_request = 1
+        mock_settings.return_value = settings
+
+        sec, cache, _, metrics = _mock_globals()
+        cache.get.return_value = None
+        sec.check_input.return_value = (True, "some cleaned text here", [])
+
+        with (
+            patch("app.main.security", sec),
+            patch("app.main.cache", cache),
+            patch("app.main.metrics", metrics),
+        ):
+            response = client.post(
+                "/chat",
+                json={"message": "anything"},
+            )
+            assert response.status_code == 413
+
     def test_agent_failure_returns_500(self):
         sec, cache, agent, metrics = _mock_globals()
         cache.get.return_value = None

@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     rate_limit: str = "20/minute"
     cache_ttl_seconds: int = 300
+    max_tokens_per_request: int = 4000
 
     @property
     def is_production(self) -> bool:

@@ -1,3 +1,4 @@
+import time
 from typing import Annotated, Optional, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -30,10 +31,11 @@ class AgentState(TypedDict):
 
 
 class ProductionAgent:
-    """Production LangGraph agent with primary → fallback → error flow.
+    """Production LangGraph agent with exponential backoff and model fallback.
 
-    On failure the primary model is retried via the fallback (secondary
-    model), not re-called.  If both fail, a graceful apology is returned
+    Primary model is retried up to max_retries times with exponential
+    backoff (1s, 2s, 4s, …).  If all attempts fail, a secondary fallback
+    model is tried once.  If both fail, a graceful apology is returned
     instead of a 500 error.
     """
 
@@ -61,20 +63,31 @@ class ProductionAgent:
         """Build the LangGraph state machine."""
 
         def process_message(state: AgentState) -> dict:
-            """Try to process the message with the primary model."""
-            try:
-                response = self.primary_llm.invoke(state["messages"])
-                return {
-                    "messages": [response],
-                    "error": None,
-                    "model_used": "primary",
-                }
-            except Exception as e:
-                return {
-                    "error": str(e),
-                    "retry_count": state["retry_count"] + 1,
-                    "model_used": "",
-                }
+            """Try primary model with exponential backoff retries.
+
+            Retries up to self.max_retries times with delays of 1s, 2s, 4s…
+            If all attempts fail, the error propagates to the fallback node.
+            """
+            last_error = ""
+            for attempt in range(self.max_retries):
+                try:
+                    response = self.primary_llm.invoke(state["messages"])
+                    return {
+                        "messages": [response],
+                        "error": None,
+                        "model_used": f"primary (attempt {attempt + 1})",
+                    }
+                except Exception as e:
+                    last_error = str(e)
+                    if attempt < self.max_retries - 1:
+                        time.sleep(2**attempt)  # 1s, 2s, 4s, …
+
+            # All retries exhausted
+            return {
+                "error": last_error,
+                "retry_count": self.max_retries,
+                "model_used": "",
+            }
 
         def try_fallback(state: AgentState) -> dict:
             """Fallback to secondary model."""
@@ -104,12 +117,10 @@ class ProductionAgent:
             }
 
         def route_after_process(state: AgentState) -> str:
-            """Decide what to do after primary model attempt."""
+            """Decide what to do after primary model (with retries)."""
             if state.get("error") is None:
                 return "done"
-            if state.get("retry_count", 0) < self.max_retries:
-                return "fallback"
-            return "error"
+            return "fallback"
 
         def route_after_fallback(state: AgentState) -> str:
             """Decide what to do after fallback attempt."""
@@ -128,7 +139,7 @@ class ProductionAgent:
         graph.add_conditional_edges(
             "process",
             route_after_process,
-            {"done": END, "fallback": "fallback", "error": "error"},
+            {"done": END, "fallback": "fallback"},
         )
         graph.add_conditional_edges(
             "fallback",
